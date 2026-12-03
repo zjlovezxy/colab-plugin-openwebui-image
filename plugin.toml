@@ -1,0 +1,173 @@
+api = 1
+id = "openwebui-image-chat"
+version = "0.1.0"
+needs = ["hf_token"]
+
+[name]
+en = "Open WebUI Chat-to-Image"
+zh-CN = "Open WebUI 对话生图"
+zh-TW = "Open WebUI 對話生圖"
+ja = "Open WebUI チャット画像生成"
+ko = "Open WebUI 채팅 이미지 생성"
+
+[description]
+en = "Run Open WebUI backed by any Hugging Face diffusion model (uncensored SDXL/Flux/Illustrious) so you can generate images directly by chatting."
+zh-CN = "启动内置 Open WebUI 与 Hugging Face 扩散模型（支持无审查 SDXL/Illustrious/Flux 等），直接在聊天窗口输入提示词即可生图。"
+zh-TW = "啟動內建 Open WebUI 與 Hugging Face 擴散模型（支援無審查 SDXL/Illustrious/Flux 等），直接在聊天視窗輸入提示詞即可生圖。"
+ja = "Hugging Face の拡散モデル（無検閲 SDXL / Illustrious / Flux 等）を接続した Open WebUI を起動し、チャットするだけで画像を生成できます。"
+ko = "Hugging Face 확산 모델(무검열 SDXL/Illustrious/Flux 등)이 연결된 Open WebUI를 실행해 채팅만으로 이미지를 생성할 수 있습니다."
+
+[provision]
+accelerator = "T4"
+min_vram_mib = 0
+high_mem = false
+
+[[inputs]]
+id = "model_repo"
+type = "text"
+required = true
+default = "SG161222/RealVisXL_V5.0"
+[inputs.label]
+en = "Hugging Face image model"
+zh-CN = "Hugging Face 生图模型"
+zh-TW = "Hugging Face 生圖模型"
+ja = "Hugging Face 画像生成モデル"
+ko = "Hugging Face 이미지 생성 모델"
+[inputs.help]
+en = "Any Hugging Face diffusers repo (owner/name), e.g. SG161222/RealVisXL_V5.0 (realistic, uncensored, default), RunDiffusion/Juggernaut-XL-v9 (photorealistic), cagliostrolab/animagine-xl-3.1 (anime)."
+zh-CN = "任意 Hugging Face diffusers 仓库（owner/name）。推荐默认 SG161222/RealVisXL_V5.0（写实无审查，T4 可流畅运行），或 RunDiffusion/Juggernaut-XL-v9、cagliostrolab/animagine-xl-3.1（二次元）。"
+zh-TW = "任意 Hugging Face diffusers 儲存庫（owner/name）。推薦預設 SG161222/RealVisXL_V5.0（寫實無審查，T4 可流暢執行），或 RunDiffusion/Juggernaut-XL-v9、cagliostrolab/animagine-xl-3.1（二次元）。"
+ja = "任意の Hugging Face diffusers リポジトリ（owner/name）。既定は SG161222/RealVisXL_V5.0（実写・無検閲、T4 動作）です。"
+ko = "임의의 Hugging Face diffusers 저장소(owner/name). 기본값 SG161222/RealVisXL_V5.0(실사·무검열, T4 실행)을 권장합니다."
+
+[[inputs]]
+id = "negative_prompt"
+type = "text"
+default = "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry"
+[inputs.label]
+en = "Default negative prompt"
+zh-CN = "默认反向提示词"
+zh-TW = "預設負向提示詞"
+ja = "既定のネガティブプロンプト"
+ko = "기본 네거티브 프롬프트"
+[inputs.help]
+en = "Applied automatically unless overridden in chat with --neg ..."
+zh-CN = "默认自动附加，也可在对话中用 --neg ... 临时覆盖。"
+zh-TW = "預設自動套用，也可在對話中用 --neg ... 臨時覆寫。"
+ja = "自動適用されます。チャット内で --neg ... を指定すると上書きできます。"
+ko = "자동 적용되며 채팅에서 --neg ... 로 덮어쓸 수 있습니다."
+
+[[inputs]]
+id = "steps"
+type = "number"
+default = 28
+min = 1
+max = 100
+[inputs.label]
+en = "Inference steps"
+zh-CN = "推理步数"
+zh-TW = "推理步數"
+ja = "推論ステップ数"
+ko = "추론 스텝 수"
+
+[[inputs]]
+id = "guidance_scale"
+type = "text"
+default = "6.5"
+[inputs.label]
+en = "Guidance scale (CFG)"
+zh-CN = "引导系数 (CFG)"
+zh-TW = "引導係數 (CFG)"
+ja = "ガイダンススケール (CFG)"
+ko = "가이던스 스케일 (CFG)"
+
+[[inputs]]
+id = "width"
+type = "number"
+default = 1024
+min = 256
+max = 2048
+[inputs.label]
+en = "Image width"
+zh-CN = "图像宽度"
+zh-TW = "圖像寬度"
+ja = "画像の幅"
+ko = "이미지 너비"
+
+[[inputs]]
+id = "height"
+type = "number"
+default = 1024
+min = 256
+max = 2048
+[inputs.label]
+en = "Image height"
+zh-CN = "图像高度"
+zh-TW = "圖像高度"
+ja = "画像の高さ"
+ko = "이미지 높이"
+
+[[inputs]]
+id = "port"
+type = "number"
+default = 3000
+min = 1024
+max = 65535
+[inputs.label]
+en = "Open WebUI port on the VM"
+zh-CN = "VM 上的 Open WebUI 端口"
+zh-TW = "VM 上的 Open WebUI 連接埠"
+ja = "VM 上の Open WebUI ポート"
+ko = "VM의 Open WebUI 포트"
+
+[run]
+script = "worker.py"
+
+[[stages]]
+id = "detect"
+[stages.label]
+en = "Check the GPU"
+zh-CN = "检查 GPU"
+zh-TW = "檢查 GPU"
+ja = "GPU を確認"
+ko = "GPU 확인"
+
+[[stages]]
+id = "install"
+[stages.label]
+en = "Install Open WebUI & diffusers"
+zh-CN = "安装 Open WebUI 与推理依赖"
+zh-TW = "安裝 Open WebUI 與推論相依套件"
+ja = "Open WebUI と diffusers をインストール"
+ko = "Open WebUI 및 diffusers 설치"
+
+[[stages]]
+id = "download"
+[stages.label]
+en = "Download & load image model"
+zh-CN = "下载并加载生图模型"
+zh-TW = "下載並載入生圖模型"
+ja = "画像モデルをダウンロードして読み込み"
+ko = "이미지 모델 다운로드 및 로드"
+
+[[stages]]
+id = "start"
+[stages.label]
+en = "Start Open WebUI"
+zh-CN = "启动 Open WebUI"
+zh-TW = "啟動 Open WebUI"
+ja = "Open WebUI を起動"
+ko = "Open WebUI 시작"
+
+[[endpoints]]
+id = "webui"
+port_input = "port"
+path = "/"
+health = "/health"
+kind = "http"
+[endpoints.label]
+en = "Open WebUI (chat to generate images)"
+zh-CN = "Open WebUI（对话直接生图）"
+zh-TW = "Open WebUI（對話直接生圖）"
+ja = "Open WebUI（チャットで画像生成）"
+ko = "Open WebUI(채팅으로 이미지 생성)"
