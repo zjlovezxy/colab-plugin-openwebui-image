@@ -29,6 +29,7 @@ MODEL_REPO = E("PLUGIN_INPUT_MODEL_REPO", "SG161222/RealVisXL_V5.0").strip()
 NEGATIVE_PROMPT = E("PLUGIN_INPUT_NEGATIVE_PROMPT", "").strip()
 STEPS = int(float(E("PLUGIN_INPUT_STEPS", "28") or 28))
 GUIDANCE_SCALE = float(E("PLUGIN_INPUT_GUIDANCE_SCALE", "6.5") or 6.5)
+STRENGTH = max(0.05, min(1.0, float(E("PLUGIN_INPUT_STRENGTH", "0.65") or 0.65)))
 WIDTH = int(float(E("PLUGIN_INPUT_WIDTH", "1024") or 1024))
 HEIGHT = int(float(E("PLUGIN_INPUT_HEIGHT", "1024") or 1024))
 PORT = int(float(E("PLUGIN_INPUT_PORT", "3000") or 3000))
@@ -206,6 +207,7 @@ def install_dependencies():
                 "fastapi",
                 "uvicorn",
                 "pillow",
+                "python-multipart",
             ],
             PIP_LOG,
             "install",
@@ -243,15 +245,17 @@ import secrets
 import threading
 import time
 import torch
-from diffusers import DiffusionPipeline
-from fastapi import FastAPI, HTTPException
+from diffusers import AutoPipelineForImage2Image, DiffusionPipeline
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
+from PIL import Image
 import uvicorn
 
 MODEL_REPO = os.environ["DIFF_MODEL_REPO"]
 DEFAULT_NEG = os.environ.get("DIFF_NEGATIVE_PROMPT", "")
 DEFAULT_STEPS = int(os.environ.get("DIFF_STEPS", "28"))
 DEFAULT_CFG = float(os.environ.get("DIFF_CFG", "6.5"))
+DEFAULT_STRENGTH = float(os.environ.get("DIFF_STRENGTH", "0.65"))
 DEFAULT_WIDTH = int(os.environ.get("DIFF_WIDTH", "1024"))
 DEFAULT_HEIGHT = int(os.environ.get("DIFF_HEIGHT", "1024"))
 HEARTBEAT = os.environ.get("PLUGIN_HEARTBEAT", "")
@@ -261,6 +265,7 @@ BACKEND_PORT = int(os.environ.get("DIFF_BACKEND_PORT", "8000"))
 app = FastAPI(title="Colab Chat-to-Image")
 _lock = threading.Lock()
 _pipe = None
+_img2img_pipe = None
 _device_info = ""
 
 
@@ -276,7 +281,7 @@ def touch_heartbeat():
 
 
 def load_pipeline():
-    global _pipe, _device_info
+    global _pipe, _img2img_pipe, _device_info
     major, _ = torch.cuda.get_device_capability(0)
     dtype = torch.bfloat16 if major >= 8 else torch.float16
     vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
@@ -315,6 +320,15 @@ def load_pipeline():
         pipe.enable_attention_slicing()
 
     _pipe = pipe
+    try:
+        _img2img_pipe = AutoPipelineForImage2Image.from_pipe(pipe)
+        if hasattr(_img2img_pipe, "safety_checker"):
+            _img2img_pipe.safety_checker = None
+        if hasattr(_img2img_pipe, "requires_safety_checker"):
+            _img2img_pipe.requires_safety_checker = False
+    except Exception:
+        _img2img_pipe = None
+
     _device_info = f"{torch.cuda.get_device_name(0)} ({vram_gb:.1f} GB, {dtype})"
 
 
@@ -330,22 +344,58 @@ def is_openwebui_task_prompt(text):
     return any(m in lowered for m in markers)
 
 
-def extract_user_text(messages):
+def decode_data_url_image(url):
+    if not isinstance(url, str) or not url.startswith("data:image/"):
+        return None
+    if ";base64," not in url:
+        return None
+    b64_part = url.split(";base64,", 1)[1]
+    raw = base64.b64decode(b64_part)
+    return Image.open(io.BytesIO(raw)).convert("RGB")
+
+
+def extract_user_input(messages):
     for msg in reversed(messages or []):
         if msg.get("role") != "user":
             continue
         content = msg.get("content", "")
         if isinstance(content, str):
-            return content.strip()
+            return content.strip(), []
         if isinstance(content, list):
-            parts = [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"]
-            return "\n".join(parts).strip()
-    return ""
+            texts = []
+            images = []
+            for p in content:
+                if not isinstance(p, dict):
+                    continue
+                if p.get("type") == "text":
+                    texts.append(p.get("text", ""))
+                elif p.get("type") == "image_url":
+                    img_obj = p.get("image_url") or {}
+                    url = img_obj.get("url") if isinstance(img_obj, dict) else img_obj
+                    img = decode_data_url_image(url)
+                    if img is not None:
+                        images.append(img)
+            return "\n".join(texts).strip(), images
+    return "", []
+
+
+def prepare_init_image(img, max_w, max_h):
+    w, h = img.size
+    scale = min(max_w / max(w, 1), max_h / max(h, 1), 1.0)
+    # If image is very small, scale up slightly to at least 512 on longest side
+    if max(w, h) < 512:
+        scale = min(max_w / w, max_h / h, 512 / max(w, h))
+    new_w = max(256, (int(w * scale) // 8) * 8)
+    new_h = max(256, (int(h * scale) // 8) * 8)
+    if (new_w, new_h) != (w, h):
+        img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    return img
 
 
 def parse_prompt_flags(raw):
     steps = DEFAULT_STEPS
     cfg = DEFAULT_CFG
+    strength = DEFAULT_STRENGTH
     width = DEFAULT_WIDTH
     height = DEFAULT_HEIGHT
     seed = None
@@ -359,6 +409,11 @@ def parse_prompt_flags(raw):
     m = re.search(r"--cfg\s+([0-9]+(?:\.[0-9]+)?)", raw)
     if m:
         cfg = max(0.0, min(30.0, float(m.group(1))))
+        raw = raw[:m.start()] + raw[m.end():]
+
+    m = re.search(r"--strength\s+([0-9]+(?:\.[0-9]+)?)", raw)
+    if m:
+        strength = max(0.05, min(1.0, float(m.group(1))))
         raw = raw[:m.start()] + raw[m.end():]
 
     m = re.search(r"--seed\s+(-?\d+)", raw)
@@ -383,25 +438,54 @@ def parse_prompt_flags(raw):
         "negative_prompt": neg,
         "steps": steps,
         "cfg": cfg,
+        "strength": strength,
         "width": width,
         "height": height,
         "seed": seed,
     }
 
 
-def run_generation(prompt, negative_prompt="", steps=DEFAULT_STEPS, cfg=DEFAULT_CFG, width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, seed=None):
+def run_generation(
+    prompt,
+    negative_prompt="",
+    steps=DEFAULT_STEPS,
+    cfg=DEFAULT_CFG,
+    width=DEFAULT_WIDTH,
+    height=DEFAULT_HEIGHT,
+    seed=None,
+    init_image=None,
+    strength=DEFAULT_STRENGTH,
+):
     if seed is None or seed < 0:
         seed = secrets.randbelow(2**31 - 1)
     generator = torch.Generator(device="cuda").manual_seed(seed)
 
-    call_kwargs = {
-        "prompt": prompt,
-        "num_inference_steps": steps,
-        "guidance_scale": cfg,
-        "width": width,
-        "height": height,
-        "generator": generator,
-    }
+    if init_image is not None:
+        if _img2img_pipe is None:
+            raise RuntimeError(f"Model {MODEL_REPO} does not support image-to-image editing")
+        prepared = prepare_init_image(init_image, width, height)
+        actual_w, actual_h = prepared.size
+        call_kwargs = {
+            "prompt": prompt,
+            "image": prepared,
+            "strength": strength,
+            "num_inference_steps": steps,
+            "guidance_scale": cfg,
+            "generator": generator,
+        }
+        active_pipe = _img2img_pipe
+    else:
+        actual_w, actual_h = width, height
+        call_kwargs = {
+            "prompt": prompt,
+            "num_inference_steps": steps,
+            "guidance_scale": cfg,
+            "width": width,
+            "height": height,
+            "generator": generator,
+        }
+        active_pipe = _pipe
+
     if negative_prompt:
         call_kwargs["negative_prompt"] = negative_prompt
 
@@ -409,11 +493,10 @@ def run_generation(prompt, negative_prompt="", steps=DEFAULT_STEPS, cfg=DEFAULT_
     with _lock:
         touch_heartbeat()
         try:
-            result = _pipe(**call_kwargs)
+            result = active_pipe(**call_kwargs)
         except TypeError:
-            # Some pipelines (e.g. Flux) do not accept negative_prompt
             call_kwargs.pop("negative_prompt", None)
-            result = _pipe(**call_kwargs)
+            result = active_pipe(**call_kwargs)
         finally:
             touch_heartbeat()
     elapsed = time.monotonic() - t0
@@ -421,12 +504,17 @@ def run_generation(prompt, negative_prompt="", steps=DEFAULT_STEPS, cfg=DEFAULT_
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return b64, seed, elapsed
+    return b64, seed, elapsed, actual_w, actual_h
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok" if _pipe is not None else "loading", "model": MODEL_REPO, "device": _device_info}
+    return {
+        "status": "ok" if _pipe is not None else "loading",
+        "model": MODEL_REPO,
+        "img2img": _img2img_pipe is not None,
+        "device": _device_info,
+    }
 
 
 @app.get("/v1/models")
@@ -455,7 +543,31 @@ def images_generations(body: dict):
     m = re.match(r"^(\d+)x(\d+)$", size_str)
     w = (int(m.group(1)) // 8) * 8 if m else DEFAULT_WIDTH
     h = (int(m.group(2)) // 8) * 8 if m else DEFAULT_HEIGHT
-    b64, _, _ = run_generation(prompt, negative_prompt=DEFAULT_NEG, width=w, height=h)
+    b64, _, _, _, _ = run_generation(prompt, negative_prompt=DEFAULT_NEG, width=w, height=h)
+    return {"created": int(time.time()), "data": [{"b64_json": b64}]}
+
+
+@app.post("/v1/images/edits")
+async def images_edits(
+    image: UploadFile = File(...),
+    prompt: str = Form(...),
+    size: str = Form(""),
+):
+    if _pipe is None:
+        raise HTTPException(status_code=503, detail="Model is still loading")
+    raw = await image.read()
+    init_img = Image.open(io.BytesIO(raw)).convert("RGB")
+    m = re.match(r"^(\d+)x(\d+)$", size or "")
+    w = (int(m.group(1)) // 8) * 8 if m else DEFAULT_WIDTH
+    h = (int(m.group(2)) // 8) * 8 if m else DEFAULT_HEIGHT
+    b64, _, _, _, _ = run_generation(
+        prompt.strip(),
+        negative_prompt=DEFAULT_NEG,
+        width=w,
+        height=h,
+        init_image=init_img,
+        strength=DEFAULT_STRENGTH,
+    )
     return {"created": int(time.time()), "data": [{"b64_json": b64}]}
 
 
@@ -464,18 +576,19 @@ def chat_completions(body: dict):
     if _pipe is None:
         raise HTTPException(status_code=503, detail="Model is still loading")
     messages = body.get("messages") or []
-    user_text = extract_user_text(messages)
+    user_text, user_images = extract_user_input(messages)
     stream = bool(body.get("stream", False))
     cid = f"chatcmpl-{secrets.token_hex(8)}"
     created = int(time.time())
 
     if is_openwebui_task_prompt(user_text):
         reply_text = "Image Generation"
-    elif not user_text:
-        reply_text = "Please enter an image prompt."
+    elif not user_text and not user_images:
+        reply_text = "Please enter an image prompt (or upload an image with editing instructions)."
     else:
-        opts = parse_prompt_flags(user_text)
-        b64, seed, elapsed = run_generation(
+        opts = parse_prompt_flags(user_text or "high quality, detailed")
+        init_img = user_images[-1] if user_images else None
+        b64, seed, elapsed, out_w, out_h = run_generation(
             opts["prompt"],
             negative_prompt=opts["negative_prompt"],
             steps=opts["steps"],
@@ -483,11 +596,14 @@ def chat_completions(body: dict):
             width=opts["width"],
             height=opts["height"],
             seed=opts["seed"],
+            init_image=init_img,
+            strength=opts["strength"],
         )
+        mode_tag = f"img2img (strength `{opts['strength']}`)" if init_img is not None else "txt2img"
         reply_text = (
             f"![generated](data:image/png;base64,{b64})\n\n"
-            f"*Model: `{MODEL_REPO}` | Seed: `{seed}` | Steps: `{opts['steps']}` | "
-            f"CFG: `{opts['cfg']}` | Size: `{opts['width']}x{opts['height']}` | Time: `{elapsed:.1f}s`*"
+            f"*Mode: {mode_tag} | Model: `{MODEL_REPO}` | Seed: `{seed}` | "
+            f"Steps: `{opts['steps']}` | CFG: `{opts['cfg']}` | Size: `{out_w}x{out_h}` | Time: `{elapsed:.1f}s`*"
         )
 
     if not stream:
@@ -554,6 +670,7 @@ def start_diffusion_server(backend_port):
     env["DIFF_NEGATIVE_PROMPT"] = NEGATIVE_PROMPT
     env["DIFF_STEPS"] = str(STEPS)
     env["DIFF_CFG"] = str(GUIDANCE_SCALE)
+    env["DIFF_STRENGTH"] = str(STRENGTH)
     env["DIFF_WIDTH"] = str(WIDTH)
     env["DIFF_HEIGHT"] = str(HEIGHT)
     env["DIFF_BACKEND_PORT"] = str(backend_port)

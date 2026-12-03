@@ -38,7 +38,11 @@ class TestManifest(unittest.TestCase):
 class TestWorkerAndServer(unittest.TestCase):
     def test_embedded_server_syntax(self):
         # Ensure SERVER_CODE embedded in worker.py is valid Python syntax
-        ast.parse(worker.SERVER_CODE)
+        tree = ast.parse(worker.SERVER_CODE)
+        fn_names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        self.assertIn("extract_user_input", fn_names)
+        self.assertIn("prepare_init_image", fn_names)
+        self.assertIn("parse_prompt_flags", fn_names)
 
     def test_atomic_status_and_redaction(self):
         with tempfile.TemporaryDirectory() as d:

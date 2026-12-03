@@ -82,6 +82,23 @@ ja = "ガイダンススケール (CFG)"
 ko = "가이던스 스케일 (CFG)"
 
 [[inputs]]
+id = "strength"
+type = "text"
+default = "0.65"
+[inputs.label]
+en = "Image edit strength (img2img)"
+zh-CN = "图生图/改图强度 (0.05-1.0)"
+zh-TW = "圖生圖/改圖強度 (0.05-1.0)"
+ja = "画像編集の強さ (0.05-1.0)"
+ko = "이미지 편집 강도 (0.05-1.0)"
+[inputs.help]
+en = "Used when you upload an image in chat. Lower keeps more of the original image; higher changes more. Override in chat with --strength 0.5"
+zh-CN = "在聊天中上传图片修改时生效。越小越保留原图，越大改动越多；可在对话中用 --strength 0.5 临时覆盖。"
+zh-TW = "在聊天中上傳圖片修改時生效。越小越保留原圖，越大改動越多；可在對話中用 --strength 0.5 臨時覆寫。"
+ja = "チャットで画像をアップロードして編集する際の強度です。チャット内で --strength 0.5 のように上書きできます。"
+ko = "채팅에서 이미지를 업로드해 편집할 때 적용됩니다. 채팅에서 --strength 0.5 로 덮어쓸 수 있습니다."
+
+[[inputs]]
 id = "width"
 type = "number"
 default = 1024

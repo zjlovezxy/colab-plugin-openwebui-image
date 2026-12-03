@@ -11,11 +11,14 @@ A [Colab Playground](https://github.com/scarletkc/colab-playground) plugin that 
 | `cagliostrolab/animagine-xl-3.1` | Anime / Illustration | T4 / L4 / A100 | Uncensored anime SDXL |
 | `OnomaAIResearch/Illustrious-XL-v1.0` | Anime / Illustration | T4 / L4 / A100 | High-detail illustration SDXL |
 
-## Chat-to-Image Usage
+## Chat-to-Image & Image Editing Usage
 
-Once the plugin reaches **ready**, turn on **Forward** and click **Open in browser**. Just type your prompt in the chat box and send!
+Once the plugin reaches **ready**, turn on **Forward** and click **Open in browser**.
+- **Text-to-Image:** Type your prompt in the chat box and send.
+- **Image Editing (Image-to-Image):** Drag/upload an image into the chat box, type your modification prompt (e.g. `cyberpunk neon lighting, silver hair`), and send. It automatically switches to `img2img` using the same model in VRAM.
 
 Optional inline parameters in your chat message:
+- `--strength 0.65` — edit strength for uploaded images (`0.05`–`1.0`, lower keeps more of the original)
 - `--steps 30` — override inference steps
 - `--cfg 7.0` — override guidance scale
 - `--seed 42` — fix random seed
